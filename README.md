@@ -45,7 +45,7 @@ For commercial conversations, agreements, invoices, payment-provider setup, tax 
 
 ## Initial prospect research
 
-A 30-row, research-only CSV is available at `data/first-prospect-research.csv` for the 1070 Anderlecht area. It is not a verified no-website list and no one has been contacted. Check every business and its own website manually before adding it to a live sales campaign.
+Local prospect research exports are intentionally excluded from this public repository. Verify every business and its own website manually before any outreach.
 
 ## Premium website renderer (V2)
 
@@ -56,7 +56,7 @@ The Website Studio now renders complete responsive one-page sites through `src/l
 
 - AI routes now use `src/lib/ai-provider.ts`: local Ollama remains the default, while an OpenAI-compatible cloud provider can be selected with environment variables.
 - `.env.example` documents variable names only; never commit real credentials.
-- `supabase/migrations/0001_cloud_core.sql` is a future multi-user schema draft; the current single-owner app does not use it yet.
-- `supabase/migrations/0002_cloud_runtime.sql` creates the private cloud workspace backup and encrypted Gmail token tables plus an atomic merge function; it has not been applied to a live database.
+- The cloud core schema has been applied to the ONON AI Sales Supabase project in the EU West region; owner-scoped tables use row-level security.
+- The cloud runtime migration is applied: private workspace backup and encrypted Gmail-token tables are available through server-only access.
 - `docs/CLOUD-DEPLOYMENT-ROADMAP.md` records the required authentication, database migration, Gmail token storage, background jobs and security work before production hosting.
-- The app is **not deployed**. Production login and cloud sync are implemented but require deployment secrets and a Supabase project. Studio archives are still browser-local. Do not expose the app publicly until the cloud setup checklist is complete.
+- The app is **not deployed**. Production hosting, secret configuration, cloud data migration, OAuth callback updates, background jobs and end-to-end security testing remain before launch. The public GitHub repository contains source code only; it does not contain local tokens, `.env.local`, customer data or prospect exports.
