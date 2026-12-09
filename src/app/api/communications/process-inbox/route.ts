@@ -46,7 +46,7 @@ function looksAutomated(email: string) {
 }
 
 export async function POST(request: NextRequest) {
-  const denied = guardCommunicationsRequest(request, true);
+  const denied = guardCommunicationsRequest(request, true, true);
   if (denied) return denied;
   if (!isSupabaseConfigured()) return NextResponse.json({ error: "Connect Supabase and apply migrations 0005 and 0006 before processing the inbox." }, { status: 503 });
 
