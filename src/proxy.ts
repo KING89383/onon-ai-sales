@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isLocalDevelopmentBypass, isValidSessionToken, SESSION_COOKIE } from "@/lib/session";
 
 const publicPaths = ["/login", "/setup", "/demo"];
-const publicApiPaths = ["/api/auth/login", "/api/gmail/callback"];
+const publicApiPaths = ["/api/auth/login", "/api/gmail/callback", "/api/communications/process-inbox"];
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
