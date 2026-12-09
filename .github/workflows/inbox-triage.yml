@@ -25,12 +25,15 @@ jobs:
             echo "Missing repository secret ONON_CRON_SECRET."
             exit 1
           fi
-          code="$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" \
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
+          code="$(curl --silent --show-error --output "$body" --write-out "%{http_code}" \
             --max-time 180 --request POST \
             --header "Authorization: Bearer ${ONON_CRON_SECRET}" \
             https://onon-ai-sales.onrender.com/api/communications/process-inbox)"
           if [ "$code" != "200" ]; then
             echo "Inbox triage returned HTTP $code. No email was sent."
+            node -e 'try { const x = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (typeof x.error === "string") console.log("Server message:", x.error); else console.log("Server returned a non-standard error response."); } catch { console.log("Server returned a non-JSON error response."); }' "$body"
             exit 1
           fi
           echo "Inbox triage completed; reply drafts remain queued for review."
