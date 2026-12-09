@@ -18,7 +18,7 @@ export function createSessionToken(now = Date.now()) {
 export function isValidSessionToken(token?: string, now = Date.now()) {
   if (!token) return false;
   const [expires, signature, extra] = token.split(".");
-  if (!expires || !signature || extra || !/^\\d+$/.test(expires) || Number(expires) <= now) return false;
+  if (!expires || !signature || extra || !/^\d+$/.test(expires) || Number(expires) <= now) return false;
   try {
     const expected = createHmac("sha256", sessionSecret()).update(expires).digest();
     const actual = Buffer.from(signature, "base64url");
