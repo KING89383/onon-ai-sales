@@ -1,0 +1,36 @@
+name: ONON inbox triage
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: onon-inbox-triage
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Process inbox and queue reply drafts
+        env:
+          ONON_CRON_SECRET: ${{ secrets.ONON_CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ONON_CRON_SECRET" ]; then
+            echo "Missing repository secret ONON_CRON_SECRET."
+            exit 1
+          fi
+          code="$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" \
+            --max-time 180 --request POST \
+            --header "Authorization: Bearer ${ONON_CRON_SECRET}" \
+            https://onon-ai-sales.onrender.com/api/communications/process-inbox)"
+          if [ "$code" != "200" ]; then
+            echo "Inbox triage returned HTTP $code. No email was sent."
+            exit 1
+          fi
+          echo "Inbox triage completed; reply drafts remain queued for review."

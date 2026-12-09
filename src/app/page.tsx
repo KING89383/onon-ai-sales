@@ -88,9 +88,15 @@ export default function Home() {
   const [inboxNotice, setInboxNotice] = useState("");
   const [gmailStatus, setGmailStatus] = useState<GmailSummary>({ configured: false, connected: false });
   const [gmailMessages, setGmailMessages] = useState<GmailMessage[]>([]);
+  const [replyQueueDrafts, setReplyQueueDrafts] = useState<Array<{ id: string; recipient_email: string; subject: string; status: string; draft_body: string }>>([]);
   const [gmailBusy, setGmailBusy] = useState(false);
+  const [processInboxBusy, setProcessInboxBusy] = useState(false);
   const [gmailNotice, setGmailNotice] = useState("");
   const [gmailRecipient, setGmailRecipient] = useState("");
+  const [contactPreferenceStatus, setContactPreferenceStatus] = useState<"active" | "opted_out" | "blocked">("opted_out");
+  const [contactPreferenceBasis, setContactPreferenceBasis] = useState("unknown");
+  const [contactPreferenceEvidence, setContactPreferenceEvidence] = useState("");
+  const [contactPreferenceSource, setContactPreferenceSource] = useState("");
   const [gmailSubject, setGmailSubject] = useState("");
   const [gmailReplyContext, setGmailReplyContext] = useState<GmailMessage | null>(null);
   const [gmailSendBusy, setGmailSendBusy] = useState(false);
@@ -403,6 +409,127 @@ export default function Home() {
     }
   }
 
+  async function loadContactPreference() {
+    if (!gmailRecipient.trim()) {
+      setGmailNotice("Enter one contact email address first.");
+      return;
+    }
+    try {
+      const response = await fetch("/api/communications/permissions?email=" + encodeURIComponent(gmailRecipient.trim()), { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load this contact preference.");
+      const record = data.preferences?.[0];
+      if (!record) {
+        setContactPreferenceStatus("opted_out");
+        setContactPreferenceBasis("unknown");
+        setContactPreferenceEvidence("");
+        setContactPreferenceSource("");
+        setGmailNotice("No saved record found. The form remains set to the safe default: opted out.");
+        return;
+      }
+      setContactPreferenceStatus(record.status);
+      setContactPreferenceBasis(record.permission_basis || "unknown");
+      setContactPreferenceEvidence(record.evidence || "");
+      setContactPreferenceSource(record.source || "");
+      setGmailNotice("Loaded the existing contact preference for " + record.email + ".");
+    } catch (error) {
+      setGmailNotice(error instanceof Error ? error.message : "Could not load this contact preference.");
+    }
+  }
+
+  async function saveContactPreference() {
+    if (!gmailRecipient.trim()) {
+      setGmailNotice("Load a customer email or enter one recipient address first.");
+      return;
+    }
+    try {
+      const response = await fetch("/api/communications/permissions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: gmailRecipient.trim(),
+          status: contactPreferenceStatus,
+          permissionBasis: contactPreferenceBasis,
+          evidence: contactPreferenceEvidence.trim(),
+          source: contactPreferenceSource.trim(),
+          capturedAt: new Date().toISOString(),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save this contact preference.");
+      setGmailNotice("Contact preference saved for " + gmailRecipient.trim() + ". An active status is not blanket marketing permission.");
+    } catch (error) {
+      setGmailNotice(error instanceof Error ? error.message : "Could not save this contact preference.");
+    }
+  }
+
+  async function processInboxWithCoordinator() {
+    setProcessInboxBusy(true);
+    setGmailNotice("Coordinator is checking the latest inbox messages and preparing reply drafts. Nothing will be sent.");
+    try {
+      const response = await fetch("/api/communications/process-inbox", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Inbox processing failed.");
+      await loadReplyQueue();
+      setGmailNotice("Inbox processed: " + data.queued + " new drafts queued, " + data.skipped + " skipped, " + data.alreadyQueued + " already queued. No emails were sent.");
+    } catch (error) {
+      setGmailNotice(error instanceof Error ? error.message : "Inbox processing failed.");
+    } finally {
+      setProcessInboxBusy(false);
+    }
+  }
+
+  async function loadReplyQueue() {
+    try {
+      const response = await fetch("/api/communications/reply-queue", { cache: "no-store" });
+      const data = await response.json();
+      if (response.ok) setReplyQueueDrafts(data.drafts || []);
+    } catch {
+      // The inbox remains usable if persistent queue storage is not configured.
+    }
+  }
+
+  async function queueInboxDraft() {
+    if (!gmailReplyContext?.id || !gmailRecipient.trim() || !gmailSubject.trim() || !inboxDraft.trim()) {
+      setGmailNotice("Load a real Gmail message and prepare its reply before queueing.");
+      return;
+    }
+    try {
+      const response = await fetch("/api/communications/reply-queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gmailMessageId: gmailReplyContext.id,
+          threadId: gmailReplyContext.threadId,
+          recipientEmail: gmailRecipient.trim(),
+          subject: gmailSubject.trim(),
+          draftBody: inboxDraft.trim(),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not queue this draft.");
+      await loadReplyQueue();
+      setGmailNotice(data.duplicate ? "This Gmail message already has a queued draft. No duplicate was created." : "Reply draft saved to the persistent queue. It has not been sent.");
+    } catch (error) {
+      setGmailNotice(error instanceof Error ? error.message : "Could not queue this draft.");
+    }
+  }
+
+  async function updateQueuedDraft(id: string, status: "reviewed" | "dismissed") {
+    try {
+      const response = await fetch("/api/communications/reply-queue", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not update the queue.");
+      await loadReplyQueue();
+    } catch (error) {
+      setGmailNotice(error instanceof Error ? error.message : "Could not update the queue.");
+    }
+  }
+
   async function loadGmailInbox() {
     setGmailBusy(true);
     setGmailNotice("");
@@ -411,6 +538,7 @@ export default function Home() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load Gmail.");
       setGmailMessages(data.messages || []);
+      await loadReplyQueue();
       setGmailNotice((data.messages || []).length ? "Loaded the latest inbox messages. Nothing has been sent or changed in Gmail." : "No inbox messages were returned.");
     } catch (error) {
       setGmailNotice(error instanceof Error ? error.message : "Could not load Gmail.");
@@ -601,6 +729,7 @@ export default function Home() {
           <a className="nav-item" href="#discover"><span>⌕</span> Discover</a>
           <a className="nav-item" href="#growth-engine"><span>↗</span> Growth engine</a>
           <a className="nav-item" href="/studio"><span>✧</span> Website studio</a>
+          <a className="nav-item" href="/agents"><span>◈</span> AI Agency</a>
           <a className="nav-item" href="/demo"><span>↗</span> Sample demo</a>
           <a className="nav-item" href="/offer"><span>◇</span> Service offer</a>
           <a className="nav-item" href="#leads"><span>◎</span> Leads <b>{leads.length}</b></a>
@@ -715,18 +844,30 @@ export default function Home() {
             <div className="gmail-connect-card">
               <div><strong>{gmailStatus.connected ? "Gmail connected" : "Gmail connection"}</strong><span>{gmailStatus.connected ? gmailStatus.email : gmailStatus.configured ? "Ready for Google authorisation" : "Google OAuth setup is still required"}</span></div>
               <div className="gmail-connect-actions">
-                {gmailStatus.connected ? <><button className="secondary-button" type="button" onClick={loadGmailInbox} disabled={gmailBusy}>{gmailBusy ? "Loading..." : "↻ Load inbox"}</button><a className="text-button" href="/api/gmail/connect">Upgrade send permission ↗</a><button className="text-button" type="button" onClick={disconnectGmail} disabled={gmailBusy}>Disconnect</button></> : gmailStatus.configured ? <a className="primary-button" href="/api/gmail/connect">Connect Gmail ↗</a> : <span className="source-label">Setup required</span>}
+                {gmailStatus.connected ? <><button className="secondary-button" type="button" onClick={loadGmailInbox} disabled={gmailBusy || processInboxBusy}>{gmailBusy ? "Loading..." : "↻ Load inbox"}</button><button className="generate-button" type="button" onClick={processInboxWithCoordinator} disabled={processInboxBusy || gmailBusy}>{processInboxBusy ? "Coordinating..." : "✧ Process inbox with AI"}</button><a className="text-button" href="/api/gmail/connect">Upgrade send permission ↗</a><button className="text-button" type="button" onClick={disconnectGmail} disabled={gmailBusy || processInboxBusy}>Disconnect</button></> : gmailStatus.configured ? <a className="primary-button" href="/api/gmail/connect">Connect Gmail ↗</a> : <span className="source-label">Setup required</span>}
               </div>
             </div>
             {!gmailStatus.configured && <p className="discovery-disclaimer">To enable Gmail, configure a Google OAuth Web client, the correct callback URL for this environment, and a server-side encryption key. Cloud deployments also require Supabase token storage. The connection requests Gmail read and send permissions.</p>}
             {gmailMessages.length > 0 && <div className="gmail-message-list">{gmailMessages.map((message) => <article className="gmail-message" key={message.id}><div><strong>{message.subject}</strong><span>{message.from} · {message.date}</span></div><p>{message.body || message.snippet}</p><button className="text-button" type="button" onClick={() => setInboxFromGmail(message)}>Use full email in reply assistant</button></article>)}</div>}
+            {replyQueueDrafts.length > 0 && <div className="gmail-message-list"><strong>Persistent reply queue · {replyQueueDrafts.length}</strong>{replyQueueDrafts.map((item) => <article className="gmail-message" key={item.id}><div><strong>{item.subject}</strong><span>{item.recipient_email} · {item.status}</span></div><p>{item.draft_body}</p><div className="inbox-actions"><button className="secondary-button" type="button" onClick={() => updateQueuedDraft(item.id, "reviewed")}>Mark reviewed</button><button className="text-button" type="button" onClick={() => updateQueuedDraft(item.id, "dismissed")}>Dismiss</button></div></article>)}</div>}
+            <div className="inbox-draft">
+              <div><strong>Contact preference record</strong><span>Applies to the address in the reply recipient field</span></div>
+              <label className="inbox-label">Contact email<input type="email" value={gmailRecipient} onChange={(event) => setGmailRecipient(event.target.value)} placeholder="customer@example.com" /></label>
+              <button className="secondary-button" type="button" onClick={loadContactPreference}>Load saved preference</button>
+              <label className="inbox-label">Status<select value={contactPreferenceStatus} onChange={(event) => setContactPreferenceStatus(event.target.value as "active" | "opted_out" | "blocked")}><option value="active">Active · no suppression recorded</option><option value="opted_out">Opted out · suppress</option><option value="blocked">Blocked · suppress</option></select></label>
+              <label className="inbox-label">Recorded basis<select value={contactPreferenceBasis} onChange={(event) => setContactPreferenceBasis(event.target.value)}><option value="unknown">Unknown / not verified</option><option value="inbound_request">Customer initiated this request</option><option value="explicit_consent">Explicit consent recorded</option><option value="existing_customer">Existing customer relationship</option><option value="other">Other documented basis</option></select></label>
+              <label className="inbox-label">Evidence / context<textarea value={contactPreferenceEvidence} onChange={(event) => setContactPreferenceEvidence(event.target.value)} rows={2} placeholder="Record what the customer actually said or agreed to." /></label>
+              <label className="inbox-label">Evidence source<input value={contactPreferenceSource} onChange={(event) => setContactPreferenceSource(event.target.value)} placeholder="Email message ID, form, or source reference" /></label>
+              <button className="secondary-button" type="button" onClick={saveContactPreference}>Save contact preference</button>
+              <p className="discovery-disclaimer">Active only means no opt-out/block is recorded. It does not prove marketing consent or decide legal permission.</p>
+            </div>
             {gmailNotice && <div className="agent-message">{gmailNotice}</div>}
             {selectedLead ? <>
               <div className="inbox-business"><strong>{selectedLead.company}</strong><span>{selectedLead.email || "No verified business email saved"}</span></div>
               <div className="inbox-history">{inboxMessages.filter((message) => message.leadId === selectedLead.id).map((message) => <article className={"inbox-message " + (message.direction === "Customer" ? "customer-message" : "onon-message")} key={message.id}><div><strong>{message.direction}</strong><time>{new Date(message.createdAt).toLocaleString()}</time></div><p>{message.body}</p></article>)}{inboxMessages.filter((message) => message.leadId === selectedLead.id).length === 0 && <div className="inbox-empty">No conversation history saved for this business yet.</div>}</div>
               <label className="inbox-label">Latest customer message or conversation note<textarea value={inboxInput} onChange={(event) => setInboxInput(event.target.value)} placeholder="Paste a message received from the business, or add a note..." rows={4} /></label>
               <div className="inbox-actions"><button className="secondary-button" type="button" onClick={addCustomerMessage} disabled={!inboxInput.trim()}>Save customer message</button><button className="generate-button" type="button" onClick={generateInboxReply} disabled={inboxBusy || !inboxInput.trim()}>{inboxBusy ? "Preparing reply..." : "✧ Generate AI reply"}</button></div>
-              {inboxDraft && <div className="inbox-draft"><div><strong>AI email draft</strong><span>Review before sending</span></div><label className="inbox-label">Recipient email<input type="email" value={gmailRecipient} onChange={(event) => setGmailRecipient(event.target.value)} placeholder="customer@example.com" /></label><label className="inbox-label">Subject<input value={gmailSubject} onChange={(event) => setGmailSubject(event.target.value)} placeholder="Email subject" /></label><textarea value={inboxDraft} onChange={(event) => setInboxDraft(event.target.value)} rows={5} /><div className="inbox-actions"><button className="secondary-button" type="button" onClick={() => navigator.clipboard.writeText(inboxDraft)}>Copy draft</button><button className="secondary-button" type="button" onClick={saveInboxDraft}>Save locally</button><button className="generate-button" type="button" onClick={sendInboxEmail} disabled={gmailSendBusy || !gmailStatus.connected || !gmailStatus.sendEnabled}>{gmailSendBusy ? "Sending..." : "Send email ↗"}</button></div></div>}
+              {inboxDraft && <div className="inbox-draft"><div><strong>AI email draft</strong><span>Review before sending</span></div><label className="inbox-label">Recipient email<input type="email" value={gmailRecipient} onChange={(event) => setGmailRecipient(event.target.value)} placeholder="customer@example.com" /></label><label className="inbox-label">Subject<input value={gmailSubject} onChange={(event) => setGmailSubject(event.target.value)} placeholder="Email subject" /></label><textarea value={inboxDraft} onChange={(event) => setInboxDraft(event.target.value)} rows={5} /><div className="inbox-actions"><button className="secondary-button" type="button" onClick={() => navigator.clipboard.writeText(inboxDraft)}>Copy draft</button><button className="secondary-button" type="button" onClick={saveInboxDraft}>Save locally</button><button className="secondary-button" type="button" onClick={queueInboxDraft} disabled={!gmailReplyContext?.id}>Queue draft · not sent</button><button className="generate-button" type="button" onClick={sendInboxEmail} disabled={gmailSendBusy || !gmailStatus.connected || !gmailStatus.sendEnabled}>{gmailSendBusy ? "Sending..." : "Send email ↗"}</button></div></div>}
               {inboxNotice && <div className="agent-message">{inboxNotice}</div>}
             </> : <div className="pipeline-empty">Select a lead to open its local inbox.</div>}
             <p className="discovery-disclaimer">ONON can read incoming email text and send only after you review the recipient, subject and full message and confirm. Production sending remains disabled until its cloud mailbox setup is verified. No bulk sending or background auto-send is enabled.</p>
